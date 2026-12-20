@@ -177,6 +177,26 @@
       font-size: 10px;
     }
 
+    .quick-tag-select {
+      font-size: 9px;
+      padding: 2px 4px;
+      border-top: 1px solid #cbd5e1;
+      border-left: none;
+      border-right: none;
+      border-bottom: none;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    .quick-tag-select:focus {
+      background: #eff6ff;
+      color: #1e40af;
+    }
+
     .gal-btn {
       padding: 2px 7px;
       border-radius: 3px;
@@ -930,8 +950,11 @@
       <!-- Weight KG & LBS Tables -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 mb-2 avoid-break">
         <div>
-          <div class="sec-title-sub">WEIGHT &lt;KG&gt;</div>
-          <table class="qc-table">
+          <div class="sec-title-sub flex justify-between items-center">
+            <span>WEIGHT &lt;KG&gt;</span>
+            <button type="button" onclick="addWeightRow('weightKgTable')" class="no-print text-[9px] bg-white text-blue-900 px-1.5 py-0.5 rounded font-bold">+ Row</button>
+          </div>
+          <table class="qc-table" id="weightKgTable">
             <thead>
               <tr>
                 <th>SKU</th>
@@ -953,8 +976,11 @@
           </table>
         </div>
         <div>
-          <div class="sec-title-sub">WEIGHT &lt;LBS&gt;</div>
-          <table class="qc-table">
+          <div class="sec-title-sub flex justify-between items-center">
+            <span>WEIGHT &lt;LBS&gt;</span>
+            <button type="button" onclick="addWeightRow('weightLbTable')" class="no-print text-[9px] bg-white text-blue-900 px-1.5 py-0.5 rounded font-bold">+ Row</button>
+          </div>
+          <table class="qc-table" id="weightLbTable">
             <thead>
               <tr>
                 <th>SKU</th>
@@ -1100,6 +1126,27 @@
     </div>
   </div>
 
+  <!-- ==================== MANAGE QUICK TAGS MODAL ==================== -->
+  <div id="tagManagerModal" class="modal-backdrop no-print">
+    <div class="bg-white rounded-lg shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[85vh]">
+      <div class="bg-slate-900 text-white px-4 py-2.5 font-bold text-sm flex justify-between items-center">
+        <span>Quản lý nhãn chọn nhanh (Quick Tags)</span>
+        <button onclick="closeTagManagerModal()" class="text-slate-300 hover:text-white text-lg leading-none">&times;</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs flex-1 overflow-auto">
+        <div class="flex gap-1.5">
+          <input type="text" id="newCustomTagInput" class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 outline-none focus:border-blue-600" placeholder="Nhập nhãn mới để lưu..." onkeydown="if(event.key==='Enter'){addNewTagFromModal();}" />
+          <button type="button" onclick="addNewTagFromModal()" class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">+ Thêm</button>
+        </div>
+        <div id="customTagListContainer" class="divide-y divide-slate-200 border border-slate-200 rounded max-h-64 overflow-y-auto bg-slate-50"></div>
+      </div>
+      <div class="bg-slate-100 px-4 py-2 flex justify-between items-center border-t border-slate-300">
+        <button type="button" onclick="resetDefaultQuickTags()" class="px-2.5 py-1 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold text-[11px]">Khôi phục mặc định</button>
+        <button type="button" onclick="closeTagManagerModal()" class="px-4 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs">Đóng</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     // ==================== STATE & CONSTANTS ====================
     const STORAGE_KEY = 'gf_usa_ppsa_report_v2';
@@ -1131,6 +1178,127 @@
       { key: 'sec12', title: '12. Inhouse Test Photos', defaultSlots: 4, defaultLayout: '4' }
     ];
 
+    const QUICK_CAPTION_TAGS = [
+      'Front View / Mặt trước',
+      'Side View / Mặt hông',
+      '45° Angle / Góc 45 độ',
+      'Back View / Mặt sau',
+      'Bottom View / Dưới đáy',
+      'Close-up Detail / Chi tiết',
+      'Product Review',
+      'Packing Review',
+      'Shipping Mark / Tem nhãn',
+      'Instruction Manual / Hướng dẫn lắp ráp',
+      'Hardware Kit / Ngũ kim',
+      'Function / Mechanism Test',
+      'Measurement / Đo kích thước',
+      'Defect / Lỗi sản phẩm',
+      'Drop Test',
+      'In-house Test'
+    ];
+
+    function getActiveTags() {
+      if (!Array.isArray(appState.quickTags)) {
+        appState.quickTags = [...QUICK_CAPTION_TAGS];
+      }
+      return appState.quickTags;
+    }
+
+    function buildQuickTagOptions(selectedVal) {
+      const tags = getActiveTags();
+      return `
+        <option value="">-- Quick Tag / Chọn nhanh --</option>
+        ${tags.map(t => `<option value="${t.replace(/"/g, '&quot;')}" ${selectedVal === t ? 'selected' : ''}>${t}</option>`).join('')}
+      `;
+    }
+
+    function saveCaptionAsTag(secKey, slotIdx) {
+      const raw = (appState.galleries[secKey].slots[slotIdx].caption || '').trim();
+      if (!raw) {
+        openTagManagerModal();
+        return;
+      }
+      const tags = getActiveTags();
+      if (!tags.includes(raw)) {
+        tags.push(raw);
+        renderAllGalleries();
+        triggerAutoSave();
+      }
+    }
+
+    function openTagManagerModal() {
+      renderTagManagerList();
+      document.getElementById('tagManagerModal').classList.add('active');
+    }
+
+    function closeTagManagerModal() {
+      document.getElementById('tagManagerModal').classList.remove('active');
+    }
+
+    function renderTagManagerList() {
+      const container = document.getElementById('customTagListContainer');
+      const tags = getActiveTags();
+      if (!tags.length) {
+        container.innerHTML = `<div class="p-3 text-center text-slate-400">Chưa có nhãn nào. Hãy thêm ở ô phía trên.</div>`;
+        return;
+      }
+      container.innerHTML = tags.map((tag, idx) => `
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white hover:bg-slate-50">
+          <span class="text-slate-800 font-medium break-words flex-1">${tag.replace(/</g, '&lt;')}</span>
+          <button type="button" onclick="deleteQuickTag(${idx})" class="px-2 py-0.5 rounded bg-rose-100 text-rose-700 hover:bg-rose-200 font-bold text-[10px]">Xóa</button>
+        </div>
+      `).join('');
+    }
+
+    function addNewTagFromModal() {
+      const input = document.getElementById('newCustomTagInput');
+      const val = (input.value || '').trim();
+      if (!val) return;
+      const tags = getActiveTags();
+      if (!tags.includes(val)) {
+        tags.push(val);
+        renderTagManagerList();
+        renderAllGalleries();
+        triggerAutoSave();
+      }
+      input.value = '';
+      input.focus();
+    }
+
+    function deleteQuickTag(idx) {
+      const tags = getActiveTags();
+      tags.splice(idx, 1);
+      renderTagManagerList();
+      renderAllGalleries();
+      triggerAutoSave();
+    }
+
+    function resetDefaultQuickTags() {
+      appState.quickTags = [...QUICK_CAPTION_TAGS];
+      renderTagManagerList();
+      renderAllGalleries();
+      triggerAutoSave();
+    }
+
+    function applyQuickTag(secKey, slotIdx, tag) {
+      if (!tag) return;
+      appState.galleries[secKey].slots[slotIdx].caption = tag;
+      renderSectionGallery(secKey);
+      triggerAutoSave();
+    }
+
+    function applyBatchQuickTag(secKey, tag) {
+      if (!tag) return;
+      const slots = appState.galleries[secKey].slots;
+      slots.forEach(slot => {
+        if (slot.img || !slot.caption) {
+          slot.caption = tag;
+        }
+      });
+      renderSectionGallery(secKey);
+      triggerAutoSave();
+    }
+
     function makeEmptySlot() {
       return { img: null, caption: '', videoUrl: '' };
     }
@@ -1150,6 +1318,7 @@
       fit: 'contain', // 'contain' or 'cover'
       quality: { maxWidth: 1400, quality: 0.82 },
       logoData: null,
+      quickTags: [...QUICK_CAPTION_TAGS],
       galleries: createDefaultGalleries()
     };
 
@@ -1253,6 +1422,95 @@
       tbody.appendChild(tr);
     }
 
+    function addWeightRow(tableId) {
+      const tbody = document.querySelector(`#${tableId} tbody`);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><input type="text" class="qc-input" /></td>
+        <td><input type="text" class="qc-input text-center" /></td>
+        <td><input type="text" class="qc-input text-center" /></td>
+        <td><input type="text" class="qc-input text-center" /></td>
+        <td><input type="text" class="qc-input text-center" /></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    // ==================== AUTO-CALCULATION (CUFT & KG -> LBS) ====================
+    function calcCuftFromRow(tr) {
+      if (!tr) return;
+      const inputs = tr.querySelectorAll('input[type="text"]');
+      if (inputs.length < 4) return;
+      const specVal = (inputs[1].value || '').trim();
+      const actVal = (inputs[2].value || '').trim();
+      const raw = actVal || specVal;
+      const match = raw.match(/(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)/);
+      if (match) {
+        const l = parseFloat(match[1]);
+        const w = parseFloat(match[2]);
+        const h = parseFloat(match[3]);
+        const cuft = (l * w * h) / 1728;
+        inputs[3].value = cuft.toFixed(2);
+      } else if (!raw) {
+        inputs[3].value = '';
+      }
+    }
+
+    function syncKgToLbs(kgTr, colIndex) {
+      if (!kgTr) return;
+      const kgBody = document.querySelector('#weightKgTable tbody');
+      const lbBody = document.querySelector('#weightLbTable tbody');
+      if (!kgBody || !lbBody) return;
+      const rowIdx = Array.from(kgBody.rows).indexOf(kgTr);
+      if (rowIdx < 0) return;
+      // Ensure LBS table has the corresponding row
+      while (lbBody.rows.length <= rowIdx) {
+        addWeightRow('weightLbTable');
+      }
+      const lbTr = lbBody.rows[rowIdx];
+      const kgInputs = kgTr.querySelectorAll('input[type="text"]');
+      const lbInputs = lbTr.querySelectorAll('input[type="text"]');
+      if (!kgInputs[colIndex] || !lbInputs[colIndex]) return;
+
+      const val = kgInputs[colIndex].value.trim();
+      if (colIndex === 0) {
+        // Mirror SKU
+        lbInputs[0].value = val;
+      } else {
+        const num = parseFloat(val);
+        if (!isNaN(num)) {
+          lbInputs[colIndex].value = (num * 2.20462).toFixed(2);
+        } else if (val === '') {
+          lbInputs[colIndex].value = '';
+        }
+      }
+    }
+
+    // Listen for live input in Packing Dimension and Weight <KG> tables
+    document.addEventListener('input', (e) => {
+      const target = e.target;
+      if (!target || target.tagName !== 'INPUT') return;
+
+      // Auto-calculate CUFT when typing L x W x H in Packing Dimension
+      const packTr = target.closest('#packDimTable tbody tr');
+      if (packTr) {
+        const inputs = Array.from(packTr.querySelectorAll('input[type="text"]'));
+        const idx = inputs.indexOf(target);
+        if (idx === 1 || idx === 2) {
+          calcCuftFromRow(packTr);
+        }
+      }
+
+      // Auto-convert KG -> LBS when typing in Weight <KG>
+      const kgTr = target.closest('#weightKgTable tbody tr');
+      if (kgTr) {
+        const inputs = Array.from(kgTr.querySelectorAll('input[type="text"]'));
+        const idx = inputs.indexOf(target);
+        if (idx >= 0 && idx <= 4) {
+          syncKgToLbs(kgTr, idx);
+        }
+      }
+    });
+
     // ==================== GLOBAL & PER-SECTION GALLERY CONTROLS ====================
     function changeGlobalLayout(val) {
       GALLERY_CONFIG.forEach(cfg => {
@@ -1337,6 +1595,11 @@
             <button type="button" class="gal-btn bg-emerald-600 hover:bg-emerald-500" onclick="addSlot('${secKey}')">+ Add Slot (Thêm ô)</button>
             <button type="button" class="gal-btn bg-amber-600 hover:bg-amber-500" onclick="removeLastSlot('${secKey}')">- Remove Slot (Bớt ô)</button>
             <button type="button" class="gal-btn bg-indigo-600 hover:bg-indigo-500" onclick="triggerSectionBatch('${secKey}')">📂 Batch Photos (Hàng loạt)</button>
+            <select onchange="applyBatchQuickTag('${secKey}', this.value); this.value='';" class="px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-900 font-semibold text-[10px] outline-none" title="Gắn nhãn nhanh cho toàn bộ ảnh trong mục này">
+              <option value="">🏷️ Tag All / Gắn cả mục...</option>
+              ${getActiveTags().map(t => `<option value="${t.replace(/"/g, '&quot;')}">${t}</option>`).join('')}
+            </select>
+            <button type="button" class="gal-btn bg-slate-700 hover:bg-slate-600" onclick="openTagManagerModal()" title="Thêm / Xóa nhãn chọn nhanh">⚙️ Tags</button>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-slate-600 font-semibold">${gal.slots.length} slots</span>
@@ -1366,9 +1629,18 @@
               ${slot.videoUrl ? `
                 <div class="flex items-center gap-2 p-1 bg-blue-50 border-t border-blue-200 text-[8.5px]">
                   <div id="qr_${secKey}_${sIdx}" class="shrink-0 w-9 h-9 bg-white p-0.5 border border-slate-300"></div>
-                  <a href="${slot.videoUrl}" target="_blank" class="text-blue-700 underline truncate font-semibold">Watch Video Link</a>
+                  <div class="overflow-hidden">
+                    <div class="font-bold text-blue-900 leading-tight">Video Link / QR:</div>
+                    <a href="${slot.videoUrl}" target="_blank" class="text-blue-600 underline truncate block">${slot.videoUrl}</a>
+                  </div>
                 </div>
               ` : ''}
+              <div class="flex items-center border-t border-slate-300 bg-slate-100 no-print">
+                <select class="quick-tag-select flex-1" style="border-top:none;" onchange="applyQuickTag('${secKey}', ${sIdx}, this.value)">
+                  ${buildQuickTagOptions(slot.caption)}
+                </select>
+                <button type="button" onclick="saveCaptionAsTag('${secKey}', ${sIdx})" class="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 border-l border-slate-300 shrink-0" title="Lưu dòng ghi chú hiện tại vào danh sách chọn nhanh">+ Lưu</button>
+              </div>
               <textarea class="photo-caption" rows="1" placeholder="Caption / Note (#${sIdx + 1})..." oninput="updateSlotCaption('${secKey}', ${sIdx}, this.value)">${(slot.caption || '').replace(/</g, '&lt;')}</textarea>
             </div>
           `).join('')}
@@ -1780,6 +2052,7 @@
       if (data.appState) {
         appState = data.appState;
         if (!appState.galleries) appState.galleries = createDefaultGalleries();
+        if (!Array.isArray(appState.quickTags)) appState.quickTags = [...QUICK_CAPTION_TAGS];
         document.getElementById('fitToggleBtn').textContent = `Fit: ${appState.fit === 'contain' ? 'Contain' : 'Cover'}`;
         applyLogo();
         renderAllGalleries();
