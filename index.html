@@ -494,7 +494,7 @@
         <div>
           <div class="text-xs font-bold leading-tight">GLOBAL FURNITURE USA — PPSA REPORT</div>
           <div class="flex items-center gap-2 text-[10px] text-slate-300">
-            <span id="autoSaveStatus" class="text-emerald-400">● Auto-Saved</span>
+            <span id="autoSaveStatus" class="text-emerald-400">● Auto-Saved (IndexedDB)</span>
             <span>|</span>
             <span id="photoCountLabel">0 photos</span>
           </div>
@@ -1148,8 +1148,64 @@
   </div>
 
   <script>
+    // ==================== NÂNG CẤP INDEXEDDB (LƯU 400-500+ ẢNH) ====================
+    const DB_NAME = 'GF_USA_PPSA_REPORT_DB';
+    const DB_VERSION = 1;
+    const STORE_STATE = 'state';
+    const STORE_PHOTOS = 'photos';
+    const STORAGE_KEY = 'gf_usa_ppsa_report_v2'; // giữ để chuyển đổi dữ liệu cũ nếu có
+
+    let idbInstance = null;
+
+    function openPpsaDB() {
+      return new Promise((resolve, reject) => {
+        if (idbInstance) return resolve(idbInstance);
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_STATE)) db.createObjectStore(STORE_STATE);
+          if (!db.objectStoreNames.contains(STORE_PHOTOS)) db.createObjectStore(STORE_PHOTOS);
+        };
+        req.onsuccess = () => {
+          idbInstance = req.result;
+          resolve(idbInstance);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbPut(storeName, key, val) {
+      const db = await openPpsaDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(val, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function idbGet(storeName, key) {
+      const db = await openPpsaDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function idbClearAll() {
+      const db = await openPpsaDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction([STORE_STATE, STORE_PHOTOS], 'readwrite');
+        tx.objectStore(STORE_STATE).clear();
+        tx.objectStore(STORE_PHOTOS).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
     // ==================== STATE & CONSTANTS ====================
-    const STORAGE_KEY = 'gf_usa_ppsa_report_v2';
     const MEASURE_ITEMS = [
       { label: 'Assembly Check', qty: '50 NOS' },
       { label: 'Function Check', qty: '50 NOS' },
@@ -1315,21 +1371,21 @@
     }
 
     let appState = {
-      fit: 'contain', // 'contain' or 'cover'
+      fit: 'contain',
       quality: { maxWidth: 1400, quality: 0.82 },
       logoData: null,
       quickTags: [...QUICK_CAPTION_TAGS],
       galleries: createDefaultGalleries()
     };
 
-    let activeSlotRef = null; // { secKey, slotIdx }
+    let activeSlotRef = null;
     let activeBatchSecKey = null;
     let confirmCallback = null;
 
     // ==================== INITIALIZATION ====================
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
       renderMeasureChecklist();
-      loadFromStorage();
+      await loadFromStorage();
       renderAllGalleries();
       bindAutoSave();
       updatePhotoCount();
@@ -1353,14 +1409,12 @@
       `).join('');
     }
 
-    // ==================== VENDOR SHORTCUT ====================
     function setVendor(name) {
       const el = document.getElementById('vendorInput');
       el.value = name;
       triggerAutoSave();
     }
 
-    // ==================== LOGO UPLOAD ====================
     function handleLogoUpload(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -1386,7 +1440,6 @@
       }
     }
 
-    // ==================== DYNAMIC TABLE ROWS ====================
     function addDimRow(tableId) {
       const tbody = document.querySelector(`#${tableId} tbody`);
       const tr = document.createElement('tr');
@@ -1435,7 +1488,6 @@
       tbody.appendChild(tr);
     }
 
-    // ==================== AUTO-CALCULATION (CUFT & KG -> LBS) ====================
     function calcCuftFromRow(tr) {
       if (!tr) return;
       const inputs = tr.querySelectorAll('input[type="text"]');
@@ -1448,8 +1500,7 @@
         const l = parseFloat(match[1]);
         const w = parseFloat(match[2]);
         const h = parseFloat(match[3]);
-        const cuft = (l * w * h) / 1728;
-        inputs[3].value = cuft.toFixed(2);
+        inputs[3].value = ((l * w * h) / 1728).toFixed(2);
       } else if (!raw) {
         inputs[3].value = '';
       }
@@ -1462,61 +1513,40 @@
       if (!kgBody || !lbBody) return;
       const rowIdx = Array.from(kgBody.rows).indexOf(kgTr);
       if (rowIdx < 0) return;
-      // Ensure LBS table has the corresponding row
-      while (lbBody.rows.length <= rowIdx) {
-        addWeightRow('weightLbTable');
-      }
+      while (lbBody.rows.length <= rowIdx) addWeightRow('weightLbTable');
       const lbTr = lbBody.rows[rowIdx];
       const kgInputs = kgTr.querySelectorAll('input[type="text"]');
       const lbInputs = lbTr.querySelectorAll('input[type="text"]');
       if (!kgInputs[colIndex] || !lbInputs[colIndex]) return;
-
       const val = kgInputs[colIndex].value.trim();
-      if (colIndex === 0) {
-        // Mirror SKU
-        lbInputs[0].value = val;
-      } else {
+      if (colIndex === 0) lbInputs[0].value = val;
+      else {
         const num = parseFloat(val);
-        if (!isNaN(num)) {
-          lbInputs[colIndex].value = (num * 2.20462).toFixed(2);
-        } else if (val === '') {
-          lbInputs[colIndex].value = '';
-        }
+        if (!isNaN(num)) lbInputs[colIndex].value = (num * 2.20462).toFixed(2);
+        else if (val === '') lbInputs[colIndex].value = '';
       }
     }
 
-    // Listen for live input in Packing Dimension and Weight <KG> tables
     document.addEventListener('input', (e) => {
       const target = e.target;
       if (!target || target.tagName !== 'INPUT') return;
-
-      // Auto-calculate CUFT when typing L x W x H in Packing Dimension
       const packTr = target.closest('#packDimTable tbody tr');
       if (packTr) {
         const inputs = Array.from(packTr.querySelectorAll('input[type="text"]'));
         const idx = inputs.indexOf(target);
-        if (idx === 1 || idx === 2) {
-          calcCuftFromRow(packTr);
-        }
+        if (idx === 1 || idx === 2) calcCuftFromRow(packTr);
       }
-
-      // Auto-convert KG -> LBS when typing in Weight <KG>
       const kgTr = target.closest('#weightKgTable tbody tr');
       if (kgTr) {
         const inputs = Array.from(kgTr.querySelectorAll('input[type="text"]'));
         const idx = inputs.indexOf(target);
-        if (idx >= 0 && idx <= 4) {
-          syncKgToLbs(kgTr, idx);
-        }
+        if (idx >= 0 && idx <= 4) syncKgToLbs(kgTr, idx);
       }
     });
 
-    // ==================== GLOBAL & PER-SECTION GALLERY CONTROLS ====================
     function changeGlobalLayout(val) {
       GALLERY_CONFIG.forEach(cfg => {
-        if (appState.galleries[cfg.key]) {
-          appState.galleries[cfg.key].layout = val;
-        }
+        if (appState.galleries[cfg.key]) appState.galleries[cfg.key].layout = val;
       });
       renderAllGalleries();
       triggerAutoSave();
@@ -1557,11 +1587,8 @@
 
     function removeSpecificSlot(secKey, slotIdx) {
       const slots = appState.galleries[secKey].slots;
-      if (slots.length <= 1) {
-        slots[0] = makeEmptySlot();
-      } else {
-        slots.splice(slotIdx, 1);
-      }
+      if (slots.length <= 1) slots[0] = makeEmptySlot();
+      else slots.splice(slotIdx, 1);
       renderSectionGallery(secKey);
       triggerAutoSave();
     }
@@ -1595,11 +1622,11 @@
             <button type="button" class="gal-btn bg-emerald-600 hover:bg-emerald-500" onclick="addSlot('${secKey}')">+ Add Slot (Thêm ô)</button>
             <button type="button" class="gal-btn bg-amber-600 hover:bg-amber-500" onclick="removeLastSlot('${secKey}')">- Remove Slot (Bớt ô)</button>
             <button type="button" class="gal-btn bg-indigo-600 hover:bg-indigo-500" onclick="triggerSectionBatch('${secKey}')">📂 Batch Photos (Hàng loạt)</button>
-            <select onchange="applyBatchQuickTag('${secKey}', this.value); this.value='';" class="px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-900 font-semibold text-[10px] outline-none" title="Gắn nhãn nhanh cho toàn bộ ảnh trong mục này">
+            <select onchange="applyBatchQuickTag('${secKey}', this.value); this.value='';" class="px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-900 font-semibold text-[10px] outline-none">
               <option value="">🏷️ Tag All / Gắn cả mục...</option>
               ${getActiveTags().map(t => `<option value="${t.replace(/"/g, '&quot;')}">${t}</option>`).join('')}
             </select>
-            <button type="button" class="gal-btn bg-slate-700 hover:bg-slate-600" onclick="openTagManagerModal()" title="Thêm / Xóa nhãn chọn nhanh">⚙️ Tags</button>
+            <button type="button" class="gal-btn bg-slate-700 hover:bg-slate-600" onclick="openTagManagerModal()">⚙️ Tags</button>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-slate-600 font-semibold">${gal.slots.length} slots</span>
@@ -1647,7 +1674,6 @@
         </div>
       `;
 
-      // Render QR codes inside this section
       gal.slots.forEach((slot, sIdx) => {
         if (slot.videoUrl) {
           const el = document.getElementById(`qr_${secKey}_${sIdx}`);
@@ -1671,7 +1697,6 @@
       document.getElementById('photoCountLabel').textContent = `${count} photo${count === 1 ? '' : 's'}`;
     }
 
-    // ==================== IMAGE COMPRESSION & UPLOAD (NATURAL SORT) ====================
     function compressImage(file, maxWidth, quality) {
       return new Promise((resolve) => {
         const reader = new FileReader();
@@ -1721,7 +1746,6 @@
       const file = e.target.files[0];
       if (!file || !activeSlotRef) return;
       const dataUrl = await compressImage(file, appState.quality.maxWidth, appState.quality.quality);
-      // Save captured photo directly to device
       downloadPhotoToDevice(dataUrl, `PPSA_${activeSlotRef.secKey}_#${activeSlotRef.slotIdx + 1}`);
       appState.galleries[activeSlotRef.secKey].slots[activeSlotRef.slotIdx].img = dataUrl;
       e.target.value = '';
@@ -1738,10 +1762,8 @@
       if (!file) return;
       const dataUrl = await compressImage(file, appState.quality.maxWidth, appState.quality.quality);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      // Automatically download photo directly to device
       downloadPhotoToDevice(dataUrl, `QC_Camera_${stamp}`);
 
-      // Insert into the first available empty slot across sections, or append to Section 3
       let placed = false;
       for (const cfg of GALLERY_CONFIG) {
         const slots = appState.galleries[cfg.key].slots;
@@ -1792,18 +1814,14 @@
     async function handleSectionBatchUpload(e) {
       const files = Array.from(e.target.files);
       if (!files.length || !activeBatchSecKey) return;
-      // Natural filename sort (e.g. img1, img2, img10)
       files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 
       const slots = appState.galleries[activeBatchSecKey].slots;
       for (const file of files) {
         const dataUrl = await compressImage(file, appState.quality.maxWidth, appState.quality.quality);
         const emptyIdx = slots.findIndex(s => !s.img);
-        if (emptyIdx !== -1) {
-          slots[emptyIdx].img = dataUrl;
-        } else {
-          slots.push({ img: dataUrl, caption: '', videoUrl: '' });
-        }
+        if (emptyIdx !== -1) slots[emptyIdx].img = dataUrl;
+        else slots.push({ img: dataUrl, caption: '', videoUrl: '' });
       }
       e.target.value = '';
       renderSectionGallery(activeBatchSecKey);
@@ -1839,9 +1857,7 @@
 
     function getCanvasCoords(e) {
       const rect = markupCanvas.getBoundingClientRect();
-      const scaleX = markupCanvas.width / rect.width;
-      const scaleY = markupCanvas.height / rect.height;
-      return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+      return { x: (e.clientX - rect.left) * (markupCanvas.width / rect.width), y: (e.clientY - rect.top) * (markupCanvas.height / rect.height) };
     }
 
     function getTouchPos(ev) {
@@ -1890,16 +1906,12 @@
         prev.onload = () => {
           markupCtx.clearRect(0, 0, markupCanvas.width, markupCanvas.height);
           markupCtx.drawImage(prev, 0, 0);
-          if (tool === 'rect') {
-            markupCtx.strokeRect(startX, startY, pos.x - startX, pos.y - startY);
-          } else if (tool === 'circle') {
-            const r = Math.hypot(pos.x - startX, pos.y - startY);
+          if (tool === 'rect') markupCtx.strokeRect(startX, startY, pos.x - startX, pos.y - startY);
+          else if (tool === 'circle') {
             markupCtx.beginPath();
-            markupCtx.arc(startX, startY, r, 0, Math.PI * 2);
+            markupCtx.arc(startX, startY, Math.hypot(pos.x - startX, pos.y - startY), 0, Math.PI * 2);
             markupCtx.stroke();
-          } else if (tool === 'arrow') {
-            drawArrow(markupCtx, startX, startY, pos.x, pos.y, size);
-          }
+          } else if (tool === 'arrow') drawArrow(markupCtx, startX, startY, pos.x, pos.y, size);
         };
         prev.src = historyStack[historyStack.length - 1];
       }
@@ -1971,9 +1983,7 @@
     function renderModalQr(url) {
       const box = document.getElementById('modalQrPreview');
       box.innerHTML = '';
-      if (url && typeof QRCode !== 'undefined') {
-        new QRCode(box, { text: url, width: 110, height: 110 });
-      }
+      if (url && typeof QRCode !== 'undefined') new QRCode(box, { text: url, width: 110, height: 110 });
     }
 
     function saveVideoLink() {
@@ -2012,7 +2022,7 @@
       document.getElementById('confirmModal').classList.remove('active');
     }
 
-    // ==================== AUTO-SAVE, BACKUP & LOAD ====================
+    // ==================== AUTO-SAVE BẰNG INDEXEDDB (CHỊU ĐƯỢC HÀNG TRĂM ẢNH) ====================
     function collectFormData() {
       const fields = {};
       document.querySelectorAll('[data-field]').forEach(el => {
@@ -2061,36 +2071,57 @@
 
     let saveTimer = null;
     function triggerAutoSave() {
+      const statusEl = document.getElementById('autoSaveStatus');
+      if (statusEl) {
+        statusEl.textContent = '● Saving...';
+        statusEl.className = 'text-sky-400';
+      }
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
+      saveTimer = setTimeout(async () => {
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(collectFormData()));
-          document.getElementById('autoSaveStatus').textContent = '● Auto-Saved';
-          document.getElementById('autoSaveStatus').className = 'text-emerald-400';
+          const payload = collectFormData();
+          await idbPut(STORE_STATE, 'current_report', payload);
+          // Xóa bản localStorage cũ nếu còn để không chiếm bộ nhớ
+          try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+          if (statusEl) {
+            statusEl.textContent = '● Auto-Saved (IndexedDB)';
+            statusEl.className = 'text-emerald-400';
+          }
         } catch (err) {
-          document.getElementById('autoSaveStatus').textContent = '● Storage Full';
-          document.getElementById('autoSaveStatus').className = 'text-amber-400';
+          console.error('IndexedDB Save Error:', err);
+          if (statusEl) {
+            statusEl.textContent = '● Save Error';
+            statusEl.className = 'text-amber-400';
+          }
         }
       }, 400);
     }
 
     function bindAutoSave() {
       document.addEventListener('input', (e) => {
-        if (e.target.matches('[data-field], [data-check], input[type="radio"]')) {
-          triggerAutoSave();
-        }
+        if (e.target.matches('[data-field], [data-check], input[type="radio"]')) triggerAutoSave();
       });
       document.addEventListener('change', (e) => {
-        if (e.target.matches('[data-field], [data-check], input[type="radio"]')) {
-          triggerAutoSave();
-        }
+        if (e.target.matches('[data-field], [data-check], input[type="radio"]')) triggerAutoSave();
       });
     }
 
-    function loadFromStorage() {
+    async function loadFromStorage() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) applyFormData(JSON.parse(raw));
+        // Ưu tiên nạp từ IndexedDB
+        const saved = await idbGet(STORE_STATE, 'current_report');
+        if (saved) {
+          applyFormData(saved);
+          return;
+        }
+        // Nếu chưa có trong IndexedDB thì tự động chuyển dữ liệu cũ từ localStorage sang
+        const oldRaw = localStorage.getItem(STORAGE_KEY);
+        if (oldRaw) {
+          const parsed = JSON.parse(oldRaw);
+          applyFormData(parsed);
+          await idbPut(STORE_STATE, 'current_report', parsed);
+          localStorage.removeItem(STORAGE_KEY);
+        }
       } catch (e) {
         console.warn('Could not load saved data:', e);
       }
@@ -2123,8 +2154,9 @@
       reader.readAsText(file);
     }
 
-    function clearAllData() {
-      localStorage.removeItem(STORAGE_KEY);
+    async function clearAllData() {
+      try { await idbClearAll(); } catch (_) {}
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
       location.reload();
     }
 
